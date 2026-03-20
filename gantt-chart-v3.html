@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Project Gantt Chart v3</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #1a1a2e; color: #e0e0e0; overflow: hidden; height: 100vh; }
+
+/* Password Modal */
+#passwordOverlay {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  background: rgba(10, 10, 30, 0.97); z-index: 9999;
+  display: flex; align-items: center; justify-content: center;
+  flex-direction: column;
+}
+#passwordOverlay.hidden { display: none; }
+#passwordBox {
+  background: #16213e; border-radius: 12px; padding: 40px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.5); text-align: center; min-width: 360px;
+}
+#passwordBox h2 { margin-bottom: 20px; color: #818cf8; font-size: 22px; }
+#passwordBox input {
+  width: 100%; padding: 12px 16px; border: 1px solid #334155;
+  background: #1e293b; color: #e0e0e0; border-radius: 8px;
+  font-size: 16px; outline: none; margin-bottom: 12px;
+}
+#passwordBox input:focus { border-color: #818cf8; }
+#passwordBox button {
+  width: 100%; padding: 12px; background: #6366f1; color: #fff;
+  border: none; border-radius: 8px; font-size: 16px; cursor: pointer;
+  transition: background 0.2s;
+}
+#passwordBox button:hover { background: #818cf8; }
+#pwError { color: #f87171; font-size: 13px; margin-top: 8px; display: none; }
+
+/* Main Layout */
+#mainContent { display: none; flex-direction: column; height: 100vh; }
+#mainContent.visible { display: flex; }
+
+/* Header */
+#header {
+  padding: 16px 24px; background: #16213e; border-bottom: 1px solid #334155;
+  display: flex; align-items: center; gap: 24px; flex-shrink: 0;
+}
+#header h1 { font-size: 20px; color: #e0e0e0; white-space: nowrap; }
+.tabs { display: flex; gap: 8px; }
+.tab-btn {
+  padding: 8px 20px; border: 1px solid #334155; background: #1e293b;
+  color: #94a3b8; border-radius: 8px; cursor: pointer; font-size: 14px;
+  transition: all 0.2s; font-weight: 500;
+}
+.tab-btn:hover { border-color: #6366f1; color: #c7d2fe; }
+.tab-btn.active { background: #6366f1; color: #fff; border-color: #6366f1; }
+
+/* Chart Area */
+#chartArea {
+  flex: 1; display: flex; overflow: hidden; position: relative;
+}
+
+/* Left Panel (sticky task names) */
+#leftPanel {
+  width: 320px; min-width: 320px; background: #16213e;
+  border-right: 2px solid #334155; display: flex; flex-direction: column;
+  flex-shrink: 0;
+}
+#leftHeader {
+  height: 50px; background: #16213e; border-bottom: 1px solid #334155;
+  display: flex; align-items: center; padding: 0 16px;
+  font-weight: 600; color: #94a3b8; font-size: 13px; flex-shrink: 0;
+}
+#leftRows {
+  flex: 1; overflow: hidden;
+}
+.left-row {
+  display: flex; align-items: center; padding: 0 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border-bottom: 1px solid rgba(51,65,85,0.3);
+}
+.left-row.group-row {
+  height: 40px; background: #1e293b; font-weight: 700;
+  font-size: 13px; color: #818cf8; padding-left: 12px;
+  letter-spacing: 0.5px;
+}
+.left-row.parent-row {
+  height: 40px; background: rgba(30,41,59,0.5); font-weight: 600;
+  font-size: 13px; color: #c7d2fe; padding-left: 20px;
+}
+.left-row.task-row {
+  height: 36px; font-size: 12px; color: #cbd5e1; padding-left: 32px;
+}
+.phase-dot {
+  width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; flex-shrink: 0;
+}
+.left-row-text { overflow: hidden; text-overflow: ellipsis; }
+
+/* Right Panel (scrollable canvas) */
+#rightPanel {
+  flex: 1; overflow: hidden; display: flex; flex-direction: column;
+}
+#canvasWrapper {
+  flex: 1; overflow: auto; position: relative;
+}
+#ganttCanvas { display: block; }
+
+/* Tooltip */
+#tooltip {
+  position: fixed; background: #1e293b; border: 1px solid #475569;
+  border-radius: 8px; padding: 10px 14px; font-size: 12px;
+  pointer-events: none; z-index: 1000; display: none;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.4); max-width: 320px;
+  line-height: 1.6;
+}
+.tip-title { font-weight: 700; color: #e0e0e0; font-size: 13px; margin-bottom: 4px; }
+.tip-phase { display: flex; align-items: center; gap: 6px; color: #94a3b8; }
+.tip-phase .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.tip-parent { color: #64748b; font-size: 11px; }
+.tip-dates { color: #94a3b8; margin-top: 2px; }
+.tip-dur { color: #6366f1; font-weight: 600; }
+
+/* Drag label */
+#dragLabel {
+  position: fixed; background: #6366f1; color: #fff; padding: 4px 10px;
+  border-radius: 6px; font-size: 12px; font-weight: 600;
+  pointer-events: none; z-index: 1001; display: none;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+}
+
+/* Legend */
+#legend {
+  padding: 10px 24px; background: #16213e; border-top: 1px solid #334155;
+  display: flex; gap: 16px; flex-wrap: wrap; align-items: center; flex-shrink: 0;
+}
+.legend-item { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #94a3b8; }
+.legend-color { width: 14px; height: 14px; border-radius: 4px; }
+</style>
+</head>
+<body>
+
+<!-- Password Overlay -->
+<div id="passwordOverlay">
+  <div id="passwordBox">
+    <h2>Enter Password</h2>
+    <input type="password" id="pwInput" placeholder="Password" autocomplete="off">
+    <button onclick="checkPassword()">Unlock</button>
+    <div id="pwError">Incorrect password. Try again.</div>
+  </div>
+</div>
+
+<!-- Main Content -->
+<div id="mainContent">
+  <div id="header">
+    <h1>Project Gantt Chart</h1>
+    <div class="tabs" id="tabs"></div>
+  </div>
+  <div id="chartArea">
+    <div id="leftPanel">
+      <div id="leftHeader">Task Name</div>
+      <div id="leftRows">
+        <div id="leftRowsInner"></div>
+      </div>
+    </div>
+    <div id="rightPanel">
+      <div id="canvasWrapper">
+        <canvas id="ganttCanvas"></canvas>
+      </div>
+    </div>
+  </div>
+  <div id="legend"></div>
+</div>
+
+<!-- Tooltip & Drag Label -->
+<div id="tooltip"></div>
+<div id="dragLabel"></div>
+
+<script>
+// ==================== PASSWORD ====================
+function checkPassword() {
+  var pw = document.getElementById('pwInput').value;
+  if (pw === 'Stuttgart2026') {
+    document.getElementById('passwordOverlay').classList.add('hidden');
+    document.getElementById('mainContent').classList.add('visible');
+    init();
+  } else {
+    document.getElementById('pwError').style.display = 'block';
+    document.getElementById('pwInput').value = '';
+    document.getElementById('pwInput').focus();
+  }
+}
+document.getElementById('pwInput').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter') checkPassword();
+});
+
+// ==================== PHASE COLORS ====================
+var PHASE_COLORS = {
+  '\u4ea7\u54c1\u9636\u6bb5': { bg: ['#818cf8', '#6366f1'], text: '#fff' },
+  '\u8bbe\u8ba1\u9636\u6bb5': { bg: ['#60a5fa', '#3b82f6'], text: '#fff' },
+  '\u5f00\u53d1\u9636\u6bb5': { bg: ['#34d399', '#10b981'], text: '#064e3b' },
+  '\u6d4b\u8bd5\u9636\u6bb5': { bg: ['#fbbf24', '#f59e0b'], text: '#78350f' },
+  '\u5185\u6d4b\u9636\u6bb5': { bg: ['#fb923c', '#f97316'], text: '#7c2d12' },
+  '\u5916\u6d4b\u9636\u6bb5': { bg: ['#f472b6', '#ec4899'], text: '#831843' },
+  '\u53d1\u5e03\u9636\u6bb5': { bg: ['#f87171', '#ef4444'], text: '#fff' }
+};
+
+// ==================== DATA ====================
+var allData = {
+  'v10.3.0': [
+    { type: 'group', name: 'APP HYROX Enhancement' },
+    { type: 'parent', name: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: '\u4ea7\u54c1PRD\u8f93\u51fa', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1773590400000, end: 1773936000000, days: 5, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: '\u6b63\u5f0f\u8bc4\u5ba1\uff1a\u9700\u6c42\u8bc4\u5ba1', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1774195200000, end: 1774195200000, days: 1, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: 'UI \u8bbe\u8ba1\u7a3f\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774281600000, end: 1774540800000, days: 4, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: '\u5f00\u53d1-\u8bbe\u8ba1\u6587\u6863\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774800000000, end: 1774886400000, days: 2, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8f93\u51fa', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774800000000, end: 1775404800000, days: 6, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8bc4\u5ba1', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1775491200000, end: 1775491200000, days: 1, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: '\u5f00\u53d1-\u7f16\u7801-\u8054\u8c03-\u81ea\u6d4b', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774800000000, end: 1775664000000, days: 9, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u9a8c\u6536', phase: '\u6d4b\u8bd5\u9636\u6bb5', start: 1775750400000, end: 1776355200000, days: 6, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: '\u5185\u6d4b', phase: '\u5185\u6d4b\u9636\u6bb5', start: 1776355200000, end: 1777478400000, days: 10, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'task', name: '\u53d1\u5e03\u65f6\u95f4\uff0810.3.0\u7248\u672c\uff09', phase: '\u53d1\u5e03\u9636\u6bb5', start: 1777478400000, end: 1778428800000, days: 8, parent: 'Onboarding & \u9996\u9875UI\u7ed3\u6784\u8c03\u6574' },
+    { type: 'parent', name: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: '\u4ea7\u54c1PRD\u8f93\u51fa', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1773590400000, end: 1773936000000, days: 5, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: '\u6b63\u5f0f\u8bc4\u5ba1\uff1a\u9700\u6c42\u8bc4\u5ba1', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1774195200000, end: 1774195200000, days: 1, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: 'UI \u8bbe\u8ba1\u7a3f\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774281600000, end: 1774540800000, days: 4, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: '\u5f00\u53d1-\u8bbe\u8ba1\u6587\u6863\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774800000000, end: 1774886400000, days: 2, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8f93\u51fa', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774800000000, end: 1775404800000, days: 6, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8bc4\u5ba1', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1775491200000, end: 1775491200000, days: 1, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: '\u5f00\u53d1-\u7f16\u7801-\u8054\u8c03-\u81ea\u6d4b', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774800000000, end: 1775664000000, days: 9, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u9a8c\u6536', phase: '\u6d4b\u8bd5\u9636\u6bb5', start: 1775750400000, end: 1776355200000, days: 6, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: '\u5185\u6d4b', phase: '\u5185\u6d4b\u9636\u6bb5', start: 1776355200000, end: 1777478400000, days: 10, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' },
+    { type: 'task', name: '\u53d1\u5e03\u65f6\u95f4\uff0810.3.0\u7248\u672c\uff09', phase: '\u53d1\u5e03\u9636\u6bb5', start: 1777478400000, end: 1778428800000, days: 8, parent: 'HYROX\u6570\u636e\u8d5b\u540e\u5206\u6790' }
+  ],
+  'v10.4.0': [
+    { type: 'group', name: 'APP HYROX Enhancement' },
+    { type: 'parent', name: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u4ea7\u54c1PRD\u8f93\u51fa', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1773936000000, end: 1774281600000, days: 3, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u6b63\u5f0f\u8bc4\u5ba1\uff1a\u9700\u6c42\u8bc4\u5ba1', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1774368000000, end: 1774368000000, days: 1, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: 'UI \u8bbe\u8ba1\u7a3f\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774454400000, end: 1774886400000, days: 4, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u5f00\u53d1-\u8bbe\u8ba1\u6587\u6863\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774972800000, end: 1775059200000, days: 2, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u534f\u8bae\u6587\u6863\u8f93\u51fa\u4e0e\u786e\u8ba4', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774972800000, end: 1775059200000, days: 2, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8f93\u51fa', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774972800000, end: 1775664000000, days: 7, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8bc4\u5ba1', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1775750400000, end: 1775750400000, days: 1, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u5f00\u53d1-\u7f16\u7801-\u8054\u8c03-\u81ea\u6d4b', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774972800000, end: 1776182400000, days: 11, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u9a8c\u6536', phase: '\u6d4b\u8bd5\u9636\u6bb5', start: 1776268800000, end: 1776960000000, days: 7, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u5185\u6d4b', phase: '\u5185\u6d4b\u9636\u6bb5', start: 1776960000000, end: 1779206400000, days: 19, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u8fd0\u52a8\u5458\u5916\u6d4b', phase: '\u5916\u6d4b\u9636\u6bb5', start: 1777478400000, end: 1779206400000, days: 15, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'task', name: '\u53d1\u5e03\u65f6\u95f4\uff0810.4.0\u7248\u672c\uff09', phase: '\u53d1\u5e03\u9636\u6bb5', start: 1779206400000, end: 1779811200000, days: 6, parent: '\u8bad\u7ec3\u6a21\u7248' },
+    { type: 'parent', name: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u4ea7\u54c1PRD\u8f93\u51fa', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1773936000000, end: 1774281600000, days: 3, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u6b63\u5f0f\u8bc4\u5ba1\uff1a\u9700\u6c42\u8bc4\u5ba1', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1774368000000, end: 1774368000000, days: 1, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: 'UI \u8bbe\u8ba1\u7a3f\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774454400000, end: 1774886400000, days: 4, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u5f00\u53d1-\u8bbe\u8ba1\u6587\u6863\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774972800000, end: 1775059200000, days: 2, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8f93\u51fa', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774972800000, end: 1775664000000, days: 7, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8bc4\u5ba1', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1775750400000, end: 1775750400000, days: 1, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u5f00\u53d1-\u7f16\u7801-\u8054\u8c03-\u81ea\u6d4b', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774972800000, end: 1776182400000, days: 11, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u9a8c\u6536', phase: '\u6d4b\u8bd5\u9636\u6bb5', start: 1776268800000, end: 1776960000000, days: 7, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u5185\u6d4b', phase: '\u5185\u6d4b\u9636\u6bb5', start: 1776960000000, end: 1779206400000, days: 19, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u8fd0\u52a8\u5458\u5916\u6d4b', phase: '\u5916\u6d4b\u9636\u6bb5', start: 1777478400000, end: 1779206400000, days: 15, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'task', name: '\u53d1\u5e03\u65f6\u95f4\uff0810.4.0\u7248\u672c\uff09', phase: '\u53d1\u5e03\u9636\u6bb5', start: 1779206400000, end: 1779811200000, days: 6, parent: '\u8bad\u7ec3\u6a21\u7248\u8ba1\u65f6\u5668' },
+    { type: 'group', name: 'Hybrid System' },
+    { type: 'parent', name: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u4ea7\u54c1PRD\u8f93\u51fa', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1773936000000, end: 1774195200000, days: 2, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u9884\u8bc4\u5ba1\uff1a\u9700\u6c42\u8bc4\u5ba1', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1773936000000, end: 1773936000000, days: 1, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u6b63\u5f0f\u8bc4\u5ba1\uff1a\u9700\u6c42\u8bc4\u5ba1', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1774195200000, end: 1774195200000, days: 1, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: 'UI \u8bbe\u8ba1\u7a3f\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774281600000, end: 1774540800000, days: 4, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u7b97\u6cd5\u63a5\u53e3\u5b9a\u4e49\uff08\u5165\u53c2\u3001\u51fa\u53c2\uff09', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774368000000, end: 1774368000000, days: 1, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u5f00\u53d1-\u8bbe\u8ba1\u6587\u6863\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774972800000, end: 1775059200000, days: 2, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u7b97\u6cd5\u5de5\u7a0b\u5316\u7248\u672c\u63d0\u4f9b', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774368000000, end: 1775145600000, days: 8, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8f93\u51fa', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774972800000, end: 1775664000000, days: 7, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8bc4\u5ba1', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1775750400000, end: 1775750400000, days: 1, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u5f00\u53d1-\u7f16\u7801-\u8054\u8c03-\u81ea\u6d4b', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774972800000, end: 1776182400000, days: 11, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u9a8c\u6536', phase: '\u6d4b\u8bd5\u9636\u6bb5', start: 1776268800000, end: 1776960000000, days: 7, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u5185\u6d4b', phase: '\u5185\u6d4b\u9636\u6bb5', start: 1776960000000, end: 1779206400000, days: 19, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u8fd0\u52a8\u5458\u5916\u6d4b', phase: '\u5916\u6d4b\u9636\u6bb5', start: 1777478400000, end: 1779206400000, days: 15, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'task', name: '\u53d1\u5e03\u65f6\u95f4\uff0810.4.0\u7248\u672c\uff09', phase: '\u53d1\u5e03\u9636\u6bb5', start: 1779206400000, end: 1779811200000, days: 6, parent: 'Focus+Weekly Structure+Load' },
+    { type: 'group', name: 'Device Core Feature' },
+    { type: 'parent', name: 'Hybrid Charge' },
+    { type: 'task', name: '\u4ea7\u54c1PRD\u8f93\u51fa', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1773936000000, end: 1774195200000, days: 2, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u6b63\u5f0f\u8bc4\u5ba1\uff1a\u9700\u6c42\u8bc4\u5ba1', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1774281600000, end: 1774281600000, days: 1, parent: 'Hybrid Charge' },
+    { type: 'task', name: 'UI \u8bbe\u8ba1\u7a3f\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774281600000, end: 1774540800000, days: 4, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u7b97\u6cd5\u63a5\u53e3\u5b9a\u4e49\uff08\u5165\u53c2\u3001\u51fa\u53c2\uff09', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774368000000, end: 1774368000000, days: 1, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u5f00\u53d1-\u8bbe\u8ba1\u6587\u6863\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1774972800000, end: 1775059200000, days: 2, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u7b97\u6cd5\u5de5\u7a0b\u5316\u7248\u672c\u63d0\u4f9b', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774368000000, end: 1775145600000, days: 8, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8f93\u51fa', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774972800000, end: 1775664000000, days: 7, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8bc4\u5ba1', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1775750400000, end: 1775750400000, days: 1, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u5f00\u53d1-\u7f16\u7801-\u8054\u8c03-\u81ea\u6d4b', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1774972800000, end: 1776182400000, days: 11, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u9a8c\u6536', phase: '\u6d4b\u8bd5\u9636\u6bb5', start: 1776268800000, end: 1776960000000, days: 7, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u5185\u6d4b', phase: '\u5185\u6d4b\u9636\u6bb5', start: 1776960000000, end: 1779206400000, days: 19, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u8fd0\u52a8\u5458\u5916\u6d4b', phase: '\u5916\u6d4b\u9636\u6bb5', start: 1777478400000, end: 1779206400000, days: 15, parent: 'Hybrid Charge' },
+    { type: 'task', name: '\u53d1\u5e03\u65f6\u95f4\uff0810.4.0\u7248\u672c\uff09', phase: '\u53d1\u5e03\u9636\u6bb5', start: 1779206400000, end: 1779811200000, days: 6, parent: 'Hybrid Charge' }
+  ],
+  'v10.5.0': [
+    { type: 'group', name: 'APP HYROX Enhancement' },
+    { type: 'parent', name: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: '\u4ea7\u54c1PRD\u8f93\u51fa', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1774540800000, end: 1775059200000, days: 5, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: '\u6b63\u5f0f\u8bc4\u5ba1\uff1a\u9700\u6c42\u8bc4\u5ba1', phase: '\u4ea7\u54c1\u9636\u6bb5', start: 1775145600000, end: 1775145600000, days: 1, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: 'UI \u8bbe\u8ba1\u7a3f\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1775232000000, end: 1775750400000, days: 5, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: '\u5f00\u53d1-\u8bbe\u8ba1\u6587\u6863\u8f93\u51fa', phase: '\u8bbe\u8ba1\u9636\u6bb5', start: 1775232000000, end: 1775491200000, days: 2, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8f93\u51fa', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1775232000000, end: 1777392000000, days: 18, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u6d4b\u8bd5\u7528\u4f8b\u8bc4\u5ba1', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1777478400000, end: 1777478400000, days: 1, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: '\u5f00\u53d1-\u7f16\u7801-\u8054\u8c03-\u81ea\u6d4b', phase: '\u5f00\u53d1\u9636\u6bb5', start: 1775232000000, end: 1777996800000, days: 23, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: '\u6d4b\u8bd5-\u9a8c\u6536', phase: '\u6d4b\u8bd5\u9636\u6bb5', start: 1778083200000, end: 1778774400000, days: 7, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: '\u5185\u6d4b', phase: '\u5185\u6d4b\u9636\u6bb5', start: 1778774400000, end: 1780588800000, days: 16, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' },
+    { type: 'task', name: '\u53d1\u5e03\u65f6\u95f4\uff0810.5.0\u7248\u672c\uff09', phase: '\u53d1\u5e03\u9636\u6bb5', start: 1780588800000, end: 1781193600000, days: 6, parent: 'HYROX \u8d5b\u540e\u81ea\u52a8\u5339\u914d' }
+  ]
+};
+
+// ==================== CONSTANTS ====================
+var DAY_MS = 86400000;
+var DAY_WIDTH = 18;
+var TASK_ROW_H = 36;
+var HEADER_ROW_H = 40;
+var TIMELINE_H = 50;
+var BAR_H = 22;
+var EDGE_PX = 5;
+var TODAY = new Date(2026, 2, 20);
+
+// ==================== STATE ====================
+var activeVersion = 'v10.3.0';
+var rows = [];
+var timelineStart, timelineEnd, totalDays, canvasW, canvasH;
+var isDragging = false;
+var dragTask = null;
+var dragMode = null;
+var dragStartX = 0;
+var dragOrigStart = 0;
+var dragOrigEnd = 0;
+var hoveredTask = null;
+var rafId = null;
+
+var canvas = document.getElementById('ganttCanvas');
+var ctx = canvas.getContext('2d');
+var canvasWrapper = document.getElementById('canvasWrapper');
+var leftRowsEl = document.getElementById('leftRows');
+var tooltipEl = document.getElementById('tooltip');
+var dragLabelEl = document.getElementById('dragLabel');
+
+// ==================== INIT ====================
+function init() {
+  buildTabs();
+  buildLegend();
+  switchVersion('v10.3.0');
+  setupEvents();
+}
+
+function buildTabs() {
+  var tabsEl = document.getElementById('tabs');
+  ['v10.3.0', 'v10.4.0', 'v10.5.0'].forEach(function(v) {
+    var btn = document.createElement('button');
+    btn.className = 'tab-btn' + (v === activeVersion ? ' active' : '');
+    btn.textContent = v;
+    btn.onclick = function() { switchVersion(v); };
+    tabsEl.appendChild(btn);
+  });
+}
+
+function switchVersion(v) {
+  activeVersion = v;
+  document.querySelectorAll('.tab-btn').forEach(function(b) {
+    b.classList.toggle('active', b.textContent === v);
+  });
+  rows = allData[v];
+  computeTimeline();
+  buildLeftPanel();
+  resizeCanvas();
+  render();
+}
+
+function computeTimeline() {
+  timelineStart = new Date(2026, 2, 10);
+  timelineEnd = new Date(2026, 5, 12);
+  totalDays = Math.ceil((timelineEnd - timelineStart) / DAY_MS) + 1;
+}
+
+function getRowHeight(row) {
+  return (row.type === 'group' || row.type === 'parent') ? HEADER_ROW_H : TASK_ROW_H;
+}
+
+function getTotalHeight() {
+  var h = 0;
+  rows.forEach(function(r) { h += getRowHeight(r); });
+  return h;
+}
+
+function getRowY(idx) {
+  var y = 0;
+  for (var i = 0; i < idx; i++) y += getRowHeight(rows[i]);
+  return y;
+}
+
+// ==================== LEFT PANEL ====================
+function buildLeftPanel() {
+  var container = document.getElementById('leftRowsInner');
+  container.innerHTML = '';
+  rows.forEach(function(row) {
+    var div = document.createElement('div');
+    div.className = 'left-row ' + row.type + '-row';
+    div.style.height = getRowHeight(row) + 'px';
+    if (row.type === 'group') {
+      div.textContent = row.name;
+    } else if (row.type === 'parent') {
+      div.textContent = row.name;
+    } else {
+      var dot = document.createElement('span');
+      dot.className = 'phase-dot';
+      var pc = PHASE_COLORS[row.phase];
+      dot.style.background = pc ? pc.bg[0] : '#888';
+      div.appendChild(dot);
+      var txt = document.createElement('span');
+      txt.className = 'left-row-text';
+      txt.textContent = row.name;
+      txt.title = row.name;
+      div.appendChild(txt);
+    }
+    container.appendChild(div);
+  });
+  container.style.minHeight = getTotalHeight() + 'px';
+}
+
+// ==================== CANVAS ====================
+function resizeCanvas() {
+  var dpr = window.devicePixelRatio || 1;
+  canvasW = totalDays * DAY_WIDTH;
+  canvasH = getTotalHeight() + TIMELINE_H;
+  canvas.width = canvasW * dpr;
+  canvas.height = canvasH * dpr;
+  canvas.style.width = canvasW + 'px';
+  canvas.style.height = canvasH + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function render() {
+  ctx.clearRect(0, 0, canvasW, canvasH);
+  drawTimeline();
+  drawGrid();
+  drawHeaderBackgrounds();
+  drawTodayLine();
+  drawBars();
+}
+
+function drawTimeline() {
+  ctx.fillStyle = '#16213e';
+  ctx.fillRect(0, 0, canvasW, TIMELINE_H);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, TIMELINE_H - 0.5);
+  ctx.lineTo(canvasW, TIMELINE_H - 0.5);
+  ctx.stroke();
+
+  var prevMonth = -1;
+  var monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  for (var d = 0; d < totalDays; d++) {
+    var date = new Date(timelineStart.getTime() + d * DAY_MS);
+    var x = d * DAY_WIDTH;
+    var month = date.getMonth();
+    var day = date.getDate();
+    var dow = date.getDay();
+
+    if (month !== prevMonth) {
+      prevMonth = month;
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '600 12px -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(monthNames[month] + ' ' + date.getFullYear(), x + 4, 16);
+    }
+
+    ctx.fillStyle = (dow === 0 || dow === 6) ? '#475569' : '#64748b';
+    ctx.font = '10px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(day, x + DAY_WIDTH / 2, 36);
+
+    if (dow === 0 || dow === 6) {
+      ctx.fillStyle = 'rgba(51,65,85,0.15)';
+      ctx.fillRect(x, TIMELINE_H, DAY_WIDTH, getTotalHeight());
+    }
+  }
+}
+
+function drawGrid() {
+  ctx.strokeStyle = 'rgba(51,65,85,0.25)';
+  ctx.lineWidth = 0.5;
+
+  for (var d = 0; d <= totalDays; d++) {
+    var x = d * DAY_WIDTH + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(x, TIMELINE_H);
+    ctx.lineTo(x, canvasH);
+    ctx.stroke();
+  }
+
+  var y = TIMELINE_H;
+  rows.forEach(function(row) {
+    y += getRowHeight(row);
+    ctx.beginPath();
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(canvasW, y + 0.5);
+    ctx.stroke();
+  });
+
+  ctx.strokeStyle = 'rgba(51,65,85,0.5)';
+  ctx.lineWidth = 1;
+  for (var d2 = 0; d2 < totalDays; d2++) {
+    var date = new Date(timelineStart.getTime() + d2 * DAY_MS);
+    if (date.getDay() === 1) {
+      var xm = d2 * DAY_WIDTH + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(xm, TIMELINE_H);
+      ctx.lineTo(xm, canvasH);
+      ctx.stroke();
+    }
+  }
+}
+
+function drawHeaderBackgrounds() {
+  rows.forEach(function(row, i) {
+    if (row.type === 'group') {
+      var y = getRowY(i) + TIMELINE_H;
+      ctx.fillStyle = 'rgba(30,41,59,0.6)';
+      ctx.fillRect(0, y, canvasW, HEADER_ROW_H);
+    } else if (row.type === 'parent') {
+      var y2 = getRowY(i) + TIMELINE_H;
+      ctx.fillStyle = 'rgba(30,41,59,0.3)';
+      ctx.fillRect(0, y2, canvasW, HEADER_ROW_H);
+    }
+  });
+}
+
+function drawTodayLine() {
+  var todayOffset = (TODAY - timelineStart) / DAY_MS;
+  if (todayOffset < 0 || todayOffset > totalDays) return;
+  var x = todayOffset * DAY_WIDTH;
+  ctx.strokeStyle = '#f87171';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 3]);
+  ctx.beginPath();
+  ctx.moveTo(x, TIMELINE_H);
+  ctx.lineTo(x, canvasH);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = '#f87171';
+  ctx.font = '600 10px -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('TODAY', x, TIMELINE_H + 14);
+}
+
+function drawRoundedRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawBars() {
+  rows.forEach(function(row, i) {
+    if (row.type !== 'task') return;
+    var y = getRowY(i) + TIMELINE_H;
+    var barY = y + (TASK_ROW_H - BAR_H) / 2;
+
+    var startDay = (row.start - timelineStart.getTime()) / DAY_MS;
+    var endDay = (row.end - timelineStart.getTime()) / DAY_MS;
+    var barX = startDay * DAY_WIDTH;
+    var barW = Math.max((endDay - startDay + 1) * DAY_WIDTH, DAY_WIDTH);
+
+    var colors = PHASE_COLORS[row.phase] || { bg: ['#888', '#666'], text: '#fff' };
+
+    var grad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+    grad.addColorStop(0, colors.bg[0]);
+    grad.addColorStop(1, colors.bg[1]);
+
+    drawRoundedRect(barX, barY, barW, BAR_H, 4);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Hover highlight
+    if (hoveredTask === row && !isDragging) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // Text on bar
+    if (barW > 50) {
+      ctx.fillStyle = colors.text;
+      ctx.font = '600 10px -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      var textMaxW = barW - 8;
+      var txt = row.name;
+      if (ctx.measureText(txt).width > textMaxW) {
+        while (txt.length > 0 && ctx.measureText(txt + '...').width > textMaxW) {
+          txt = txt.slice(0, -1);
+        }
+        txt += '...';
+      }
+      ctx.fillText(txt, barX + 4, barY + BAR_H / 2);
+      ctx.textBaseline = 'alphabetic';
+    }
+  });
+}
+
+// ==================== LEGEND ====================
+function buildLegend() {
+  var legend = document.getElementById('legend');
+  legend.innerHTML = '';
+  Object.keys(PHASE_COLORS).forEach(function(name) {
+    var colors = PHASE_COLORS[name];
+    var item = document.createElement('div');
+    item.className = 'legend-item';
+    var swatch = document.createElement('div');
+    swatch.className = 'legend-color';
+    swatch.style.background = 'linear-gradient(135deg, ' + colors.bg[0] + ', ' + colors.bg[1] + ')';
+    item.appendChild(swatch);
+    item.appendChild(document.createTextNode(name));
+    legend.appendChild(item);
+  });
+}
+
+// ==================== INTERACTION ====================
+function setupEvents() {
+  // Sync vertical scroll between left panel and canvas
+  var syncing = false;
+  canvasWrapper.addEventListener('scroll', function() {
+    if (syncing) return;
+    syncing = true;
+    leftRowsEl.scrollTop = canvasWrapper.scrollTop;
+    syncing = false;
+  });
+
+  // Wheel on left panel scrolls the canvas wrapper
+  document.getElementById('leftPanel').addEventListener('wheel', function(e) {
+    e.preventDefault();
+    canvasWrapper.scrollTop += e.deltaY;
+    canvasWrapper.scrollLeft += e.deltaX;
+  }, { passive: false });
+
+  canvas.addEventListener('mousemove', onCanvasMouseMove);
+  canvas.addEventListener('mousedown', onCanvasMouseDown);
+  canvas.addEventListener('mouseleave', function() {
+    if (!isDragging) {
+      hoveredTask = null;
+      tooltipEl.style.display = 'none';
+      render();
+    }
+  });
+  window.addEventListener('mousemove', onWindowMouseMove);
+  window.addEventListener('mouseup', onMouseUp);
+}
+
+function getCanvasPos(e) {
+  var rect = canvas.getBoundingClientRect();
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+
+function hitTest(cx, cy) {
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (row.type !== 'task') continue;
+    var y = getRowY(i) + TIMELINE_H;
+    var barY = y + (TASK_ROW_H - BAR_H) / 2;
+    var startDay = (row.start - timelineStart.getTime()) / DAY_MS;
+    var endDay = (row.end - timelineStart.getTime()) / DAY_MS;
+    var barX = startDay * DAY_WIDTH;
+    var barW = Math.max((endDay - startDay + 1) * DAY_WIDTH, DAY_WIDTH);
+
+    if (cx >= barX && cx <= barX + barW && cy >= barY && cy <= barY + BAR_H) {
+      var mode = 'move';
+      if (cx - barX < EDGE_PX) mode = 'resize-start';
+      else if (barX + barW - cx < EDGE_PX) mode = 'resize-end';
+      return { task: row, index: i, mode: mode };
+    }
+  }
+  return null;
+}
+
+function formatDate(ts) {
+  var d = new Date(ts);
+  var y = d.getFullYear();
+  var m = String(d.getMonth() + 1).padStart(2, '0');
+  var dd = String(d.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + dd;
+}
+
+function onCanvasMouseMove(e) {
+  if (isDragging) return;
+  var pos = getCanvasPos(e);
+  var hit = hitTest(pos.x, pos.y);
+
+  if (hit) {
+    hoveredTask = hit.task;
+    if (hit.mode === 'resize-start' || hit.mode === 'resize-end') {
+      canvas.style.cursor = 'col-resize';
+    } else {
+      canvas.style.cursor = 'grab';
+    }
+    showTooltip(e, hit.task);
+  } else {
+    hoveredTask = null;
+    canvas.style.cursor = 'default';
+    tooltipEl.style.display = 'none';
+  }
+  render();
+}
+
+function showTooltip(e, task) {
+  var colors = PHASE_COLORS[task.phase] || { bg: ['#888'] };
+  tooltipEl.innerHTML =
+    '<div class="tip-title">' + task.name + '</div>' +
+    '<div class="tip-phase"><span class="dot" style="background:' + colors.bg[0] + '"></span>' + task.phase + '</div>' +
+    '<div class="tip-parent">Parent: ' + (task.parent || '-') + '</div>' +
+    '<div class="tip-dates">' + formatDate(task.start) + ' \u2192 ' + formatDate(task.end) + '</div>' +
+    '<div class="tip-dur">' + task.days + ' working days</div>';
+  tooltipEl.style.display = 'block';
+
+  var tx = e.clientX + 16;
+  var ty = e.clientY + 16;
+  if (tx + 300 > window.innerWidth) tx = e.clientX - 300;
+  if (ty + 120 > window.innerHeight) ty = e.clientY - 120;
+  tooltipEl.style.left = tx + 'px';
+  tooltipEl.style.top = ty + 'px';
+}
+
+function onCanvasMouseDown(e) {
+  var pos = getCanvasPos(e);
+  var hit = hitTest(pos.x, pos.y);
+  if (!hit) return;
+
+  isDragging = true;
+  dragTask = hit.task;
+  dragMode = hit.mode;
+  dragStartX = e.clientX;
+  dragOrigStart = dragTask.start;
+  dragOrigEnd = dragTask.end;
+  tooltipEl.style.display = 'none';
+  canvas.style.cursor = dragMode === 'move' ? 'grabbing' : 'col-resize';
+  e.preventDefault();
+}
+
+function onWindowMouseMove(e) {
+  if (!isDragging || !dragTask) return;
+
+  var dx = e.clientX - dragStartX;
+  var dayDelta = Math.round(dx / DAY_WIDTH);
+  var msDelta = dayDelta * DAY_MS;
+
+  if (dragMode === 'move') {
+    dragTask.start = dragOrigStart + msDelta;
+    dragTask.end = dragOrigEnd + msDelta;
+  } else if (dragMode === 'resize-start') {
+    var newStart = dragOrigStart + msDelta;
+    if (newStart > dragOrigEnd) newStart = dragOrigEnd;
+    dragTask.start = newStart;
+  } else if (dragMode === 'resize-end') {
+    var newEnd = dragOrigEnd + msDelta;
+    if (newEnd < dragOrigStart) newEnd = dragOrigStart;
+    dragTask.end = newEnd;
+  }
+
+  // Show drag label
+  var labelDate;
+  if (dragMode === 'move') {
+    labelDate = formatDate(dragTask.start) + ' \u2192 ' + formatDate(dragTask.end);
+  } else if (dragMode === 'resize-start') {
+    labelDate = formatDate(dragTask.start);
+  } else {
+    labelDate = formatDate(dragTask.end);
+  }
+  dragLabelEl.textContent = labelDate;
+  dragLabelEl.style.display = 'block';
+  dragLabelEl.style.left = (e.clientX + 12) + 'px';
+  dragLabelEl.style.top = (e.clientY - 30) + 'px';
+
+  if (!rafId) {
+    rafId = requestAnimationFrame(function() {
+      render();
+      rafId = null;
+    });
+  }
+}
+
+function onMouseUp() {
+  if (!isDragging) return;
+  isDragging = false;
+  dragLabelEl.style.display = 'none';
+  canvas.style.cursor = 'default';
+
+  if (dragTask) {
+    dragTask.days = Math.round((dragTask.end - dragTask.start) / DAY_MS) + 1;
+    if (dragTask.days < 1) dragTask.days = 1;
+  }
+
+  dragTask = null;
+  dragMode = null;
+  render();
+}
+</script>
+</body>
+</html>
